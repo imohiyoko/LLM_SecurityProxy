@@ -3,7 +3,7 @@ module github.com/imohiyoko/LLM_SecurityProxy
 go 1.26.11
 
 require (
-	golang.org/x/sys v0.49.0
+	golang.org/x/sys v0.50.0
 	gopkg.in/yaml.v3 v3.0.1
 	modernc.org/sqlite v1.61.1
 )
