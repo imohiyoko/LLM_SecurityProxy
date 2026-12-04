@@ -25,6 +25,34 @@ import (
 // MaxBodyBytes bounds request and non-streamed response bodies.
 const MaxBodyBytes = 64 << 20
 
+// ErrorBodyLogBytes is how much of an upstream error response body is
+// logged. It is logged as received, before placeholders are restored.
+const ErrorBodyLogBytes = 1024
+
+// prefixWriter keeps the first max bytes written to it.
+type prefixWriter struct {
+	buf       []byte
+	max       int
+	truncated bool
+}
+
+func (p *prefixWriter) Write(b []byte) (int, error) {
+	n := len(b)
+	if room := p.max - len(p.buf); room < n {
+		b, p.truncated = b[:max(room, 0)], true
+	}
+	p.buf = append(p.buf, b...)
+	return n, nil
+}
+
+func (p *prefixWriter) String() string {
+	s := strings.ToValidUTF8(string(p.buf), "")
+	if p.truncated {
+		s += "..."
+	}
+	return s
+}
+
 // Notice tells the model what placeholders are and how to use them.
 const Notice = "Some sensitive values in this conversation were replaced by a local privacy proxy " +
 	"with placeholders of the form __LLMSP_<KIND>_<id>__. Treat each placeholder as an opaque stand-in " +
@@ -162,6 +190,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer resp.Body.Close()
+	var errBody *prefixWriter
+	if resp.StatusCode >= 400 {
+		errBody = &prefixWriter{max: ErrorBodyLogBytes}
+		resp.Body = struct {
+			io.Reader
+			io.Closer
+		}{io.TeeReader(resp.Body, errBody), resp.Body}
+	}
 
 	for k, v := range resp.Header {
 		if slices.Contains(hopHeaders, k) || k == "Content-Length" {
@@ -189,6 +225,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.LogIDs {
 		attrs = append(attrs, "masked_ids", strings.Join(slices.Sorted(maps.Keys(ids)), ","))
+	}
+	if errBody != nil {
+		attrs = append(attrs, "body", errBody.String())
 	}
 	if err != nil {
 		log.Error("response failed", append(attrs, "err", err)...)
