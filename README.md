@@ -245,6 +245,20 @@ llmsp masked show __LLMSP_NAME_b050417708ad__   # one value, by placeholder or I
   each request to its `proxied` log line (`masked_ids=...`), to look them up
   with `llmsp masked show`.
 
+To restore every placeholder in a piece of text at once (a reply copied from
+a log, a file the agent wrote), pipe it through `llmsp unmask`:
+
+```sh
+llmsp unmask reply.txt > restored.txt      # or: pbpaste | llmsp unmask
+llmsp unmask -show-secrets reply.txt       # also restore credentials
+```
+
+- The text goes to standard output; how many placeholders were restored, and
+  how many were left as they are, goes to standard error.
+- Placeholders of credential rules (`builtin/credentials`, `builtin/generic`)
+  stay masked unless `-show-secrets`, as in `llmsp masked`.
+- Placeholders not in this store, and redacted tokens, are left unchanged.
+
 ### Never masking a value again
 
 ```sh

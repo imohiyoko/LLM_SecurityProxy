@@ -16,6 +16,8 @@
 //	                                              show stored (masked) values, newest first
 //	llmsp masked show [-config PATH] [-show-secrets] PLACEHOLDER|ID
 //	                                              show one stored value and the rule that masked it
+//	llmsp unmask [-config PATH] [-show-secrets] [FILE]
+//	                                              restore the placeholders in FILE (or stdin) to stdout
 //	llmsp allow add [-config PATH] [-profile P] [-force] [-yes] PLACEHOLDER|ID|-value V
 //	                                              never mask this value again (exact match)
 //	llmsp allow list [-config PATH]               show the values never masked
@@ -78,6 +80,8 @@ func run(args []string) error {
 		return maskedCmd(args)
 	case "allow":
 		return allowCmd(args)
+	case "unmask":
+		return unmaskCmd(args)
 	case "rules":
 		if len(args) == 0 {
 			return errors.New("usage: llmsp rules list|test")
