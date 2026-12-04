@@ -244,6 +244,9 @@ llmsp masked show __LLMSP_NAME_b050417708ad__   # one value, by placeholder or I
 - `log_masked_ids: true` in `config.yaml` adds the placeholder IDs masked in
   each request to its `proxied` log line (`masked_ids=...`), to look them up
   with `llmsp masked show`.
+- When the upstream answers with an error status (4xx or 5xx), the `proxied`
+  log line also carries the first 1 KiB of the response body (`body=...`), as
+  received: placeholders in it are not restored.
 
 ### Never masking a value again
 

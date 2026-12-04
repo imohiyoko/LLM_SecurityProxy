@@ -791,3 +791,73 @@ func TestStopSequencesKept(t *testing.T) {
 		}
 	}
 }
+
+func TestErrorBodyLogged(t *testing.T) {
+	f := newFixture(t, func(w http.ResponseWriter, body []byte) {
+		ph := placeholder.Pattern.FindString(string(body))
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusForbidden)
+		fmt.Fprintf(w, `{"type":"error","error":{"type":"permission_error","message":"denied for %s"}}`, ph)
+	})
+	resp, err := http.Post(f.proxy.URL+"/v1/messages", "application/json",
+		strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"write to bob@corp.dev"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-f.received
+	out, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	f.proxy.Close() // waits for the log line
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(string(out), "denied for bob@corp.dev") {
+		t.Fatalf("client got %d %s", resp.StatusCode, out)
+	}
+	logs := f.logs.String()
+	if !strings.Contains(logs, "permission_error") || !strings.Contains(logs, "denied for "+placeholder.Prefix) {
+		t.Fatalf("error body not logged as received:\n%s", logs)
+	}
+	if strings.Contains(logs, "bob@corp.dev") {
+		t.Fatalf("restored value logged:\n%s", logs)
+	}
+}
+
+func TestErrorBodyLogTruncated(t *testing.T) {
+	long := strings.Repeat("x", ErrorBodyLogBytes*3)
+	f := newFixture(t, func(w http.ResponseWriter, body []byte) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusBadGateway)
+		io.WriteString(w, long)
+	})
+	resp, err := http.Post(f.proxy.URL+"/v1/messages", "application/json", strings.NewReader(`{"model":"m"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-f.received
+	out, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	f.proxy.Close()
+	if string(out) != long {
+		t.Fatalf("client body changed: %d bytes", len(out))
+	}
+	logs := f.logs.String()
+	if !strings.Contains(logs, strings.Repeat("x", ErrorBodyLogBytes)+"...") || strings.Contains(logs, strings.Repeat("x", ErrorBodyLogBytes+1)) {
+		t.Fatalf("body not cut at %d bytes:\n%.200s", ErrorBodyLogBytes, logs)
+	}
+}
+
+func TestSuccessBodyNotLogged(t *testing.T) {
+	f := newFixture(t, func(w http.ResponseWriter, body []byte) {
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"content":[]}`)
+	})
+	resp, err := http.Post(f.proxy.URL+"/v1/messages", "application/json", strings.NewReader(`{"model":"m"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-f.received
+	io.ReadAll(resp.Body)
+	resp.Body.Close()
+	f.proxy.Close()
+	if logs := f.logs.String(); strings.Contains(logs, "body=") {
+		t.Fatalf("success body logged:\n%s", logs)
+	}
+}
