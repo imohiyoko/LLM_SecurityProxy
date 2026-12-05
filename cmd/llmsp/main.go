@@ -1,7 +1,7 @@
 // Command llmsp is a local proxy that masks sensitive values before they
 // reach an LLM API and restores them in the response.
 //
-//	llmsp [serve] [-config PATH] [-profile NAME] [-listen ADDR]
+//	llmsp [serve] [-config PATH] [-profile NAME] [-listen ADDR] [-audit FILE [-audit-secrets]] [-dry-run DURATION]
 //	                                              run the proxy (one listener per profile)
 //	llmsp profiles [-config PATH]                 list the listeners, routes and their rules
 //	llmsp relax [-config PATH] [-for DURATION] PROFILE
@@ -45,6 +45,7 @@ import (
 	"time"
 
 	"github.com/imohiyoko/LLM_SecurityProxy/internal/allow"
+	"github.com/imohiyoko/LLM_SecurityProxy/internal/audit"
 	"github.com/imohiyoko/LLM_SecurityProxy/internal/config"
 	"github.com/imohiyoko/LLM_SecurityProxy/internal/detect"
 	"github.com/imohiyoko/LLM_SecurityProxy/internal/mask"
@@ -143,13 +144,24 @@ func (e *env) masking(ep config.Endpoint) (*detect.Detector, []*regexp.Regexp, e
 }
 
 func serve(args []string) error {
-	var listen, profile string
+	var listen, profile, auditPath string
+	var auditSecrets bool
+	var dryRun time.Duration
 	e, err := load("serve", args, func(fs *flag.FlagSet) {
 		fs.StringVar(&listen, "listen", "", "listen address (overrides config; with profiles, only with -profile)")
 		fs.StringVar(&profile, "profile", "", "serve only this profile")
+		fs.StringVar(&auditPath, "audit", "", "append every matched value, its rule and its replacement to this JSON Lines `file` (plaintext, mode 0600)")
+		fs.BoolVar(&auditSecrets, "audit-secrets", false, "with -audit, also write values matched by credential rules")
+		fs.DurationVar(&dryRun, "dry-run", 0, "mask nothing for this `long` from startup: requests pass through unmasked; matches are still logged and written to -audit")
 	})
 	if err != nil {
 		return err
+	}
+	if auditSecrets && auditPath == "" {
+		return errors.New("-audit-secrets needs -audit FILE")
+	}
+	if dryRun < 0 {
+		return errors.New("-dry-run must be positive")
 	}
 	cfg := e.cfg
 	endpoints, err := cfg.Select(profile, listen)
@@ -171,6 +183,25 @@ func serve(args []string) error {
 		return err
 	}
 	defer st.Close()
+	var auditLog *audit.Log
+	if auditPath != "" {
+		auditLog, err = audit.Open(auditPath)
+		if err != nil {
+			return err
+		}
+		defer auditLog.Close()
+		if !auditSecrets {
+			auditLog.Hide = auditHide
+		}
+		log.Warn("writing matched values in plaintext to the audit file; delete it when done",
+			"audit", auditPath, "secrets", auditSecrets)
+	}
+	var dryRunUntil time.Time
+	if dryRun > 0 {
+		dryRunUntil = time.Now().Add(dryRun)
+		log.Warn("DRY RUN: requests are sent upstream UNMASKED until the time below; restart without -dry-run to mask again sooner",
+			"until", dryRunUntil.Local().Format(time.RFC3339), "audit", auditPath)
+	}
 	// One store for all profiles: a value masked for one client gets the same
 	// placeholder for another, and restoring stays scoped to the request that
 	// issued it. A value once masked for any profile is masked by exact match
@@ -220,6 +251,10 @@ func serve(args []string) error {
 		masker := mask.New(det, st, allow)
 		masker.Profile = ep.Name
 		masker.Exact = exact
+		masker.DryRunUntil = dryRunUntil
+		if auditLog != nil {
+			masker.Audit = auditLog
+		}
 		h := &proxy.Server{
 			Upstream:     upstream,
 			Client:       client,
@@ -308,6 +343,17 @@ func serve(args []string) error {
 		go func() { errc <- srv.Serve(listeners[i]) }()
 	}
 	return <-errc
+}
+
+// auditHide reports whether an audited value is a credential, not written
+// to the audit file without -audit-secrets: the rules `llmsp masked` hides,
+// and a value matched as one masked before whose rule is not recorded.
+func auditHide(e audit.Event) bool {
+	if e.Rule == mask.ForeignPlaceholderRule || e.Rule == "" && e.Known {
+		return true
+	}
+	set, _, _ := strings.Cut(e.Rule, ":")
+	return slices.Contains(secretRulesets, set)
 }
 
 // Connection limits for the listeners started by serve.

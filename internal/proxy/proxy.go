@@ -137,6 +137,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	dry := s.Masker.DryRun()
 	body, stats, ids, err := s.maskRequest(r)
 	if err != nil {
 		var he *httpError
@@ -222,6 +223,10 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	attrs := []any{"status", resp.StatusCode, "masked", statsAttr(stats), "restored", restored}
 	if n := stats[mask.AllowedStat]; n > 0 {
 		attrs = append(attrs, "allowlisted", n)
+	}
+	if dry {
+		// Nothing was masked: "masked" counts what would have been.
+		attrs = append(attrs, "dry_run", true)
 	}
 	if s.LogIDs {
 		attrs = append(attrs, "masked_ids", strings.Join(slices.Sorted(maps.Keys(ids)), ","))

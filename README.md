@@ -145,6 +145,40 @@ address (`http://127.0.0.1:8787`, no `/v1`); it then requests `/responses`.
 count. The health endpoint answers on the routing port, and below a path
 prefix for that route's profile.
 
+### Evaluating the masking
+
+To judge whether the rules mask the right things, have the proxy write every
+value it matches, with the rule, to a local file:
+
+```sh
+llmsp serve -audit ~/llmsp-audit.jsonl                  # mask as usual, and record
+llmsp serve -audit ~/llmsp-audit.jsonl -dry-run 30m     # mask NOTHING for 30 minutes, only record
+```
+
+Each line is one value, written once per run however often it is resent:
+
+```json
+{"time":"2026-12-05T12:34:21.938Z","profile":"default","action":"masked","rule":"builtin/pii:email","kind":"EMAIL","value":"bob@corp.dev","replacement":"__LLMSP_EMAIL_69bb8850122e__","before":"mail ","after":" about the release"}
+```
+
+- `action` is `masked` (placeholder, restored in the reply), `redacted`
+  (token, never restored) or `allowlisted` (left as it is). `rule` is the rule
+  that matched; with `"known": true` the value was matched because it was
+  masked before, and `rule` is the one that masked it first.
+- `before` and `after` are up to 24 characters around the value, to tell a
+  right match from a wrong one.
+- Values of `builtin/credentials` and `builtin/generic` are written as
+  `(hidden: ...)` unless `-audit-secrets` is given.
+- The file holds the values **in plaintext**. It is created with mode 0600 and
+  an existing file others can read is refused. Delete it when you are done.
+- `-dry-run D` sends requests upstream **unmasked** for D from startup (the
+  `proxied` log line carries `dry_run=true`, and `masked=` counts what would
+  have been masked); masking resumes by itself after D, or when restarted
+  without the flag. Use it only with an upstream you may send the raw values to.
+- A wrong match goes to `llmsp allow add` (one value) or the profile's
+  `allowlist` (a pattern); `llmsp rules test FILE` checks a text without the
+  proxy.
+
 ### Relaxing for a while
 
 Keep strict profiles in force and switch to a looser one only for a set time.
