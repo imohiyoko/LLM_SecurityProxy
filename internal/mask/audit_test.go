@@ -57,7 +57,8 @@ func TestAuditReportsMatches(t *testing.T) {
 	if !strings.Contains(out, e.Replacement) || !placeholder.Pattern.MatchString(e.Replacement) {
 		t.Errorf("replacement %q not in %q", e.Replacement, out)
 	}
-	if e.Before != "mail " || !strings.HasPrefix(e.After, ", bob@corp.dev") {
+	// The context stops at the next match.
+	if e.Before != "mail " || e.After != ", " {
 		t.Errorf("context %q / %q", e.Before, e.After)
 	}
 
@@ -116,7 +117,7 @@ func TestDryRun(t *testing.T) {
 	if len(ids) != 0 {
 		t.Errorf("dry run issued ids %v", ids)
 	}
-	if stats["EMAIL"] != 1 || stats["AWS_ACCESS_KEY"] != 1 {
+	if stats["EMAIL"] != 1 || stats["AWS_ACCESS_KEY"] != 1 || stats[DryRunStat] != 1 {
 		t.Errorf("stats %v", stats)
 	}
 	if known, _ := st.Known(); len(known) != 0 {
@@ -140,5 +141,26 @@ func TestDryRun(t *testing.T) {
 	}
 	if !strings.Contains(after, e.Replacement) {
 		t.Errorf("placeholder %s reported in the dry run differs from %q", e.Replacement, after)
+	}
+}
+
+// Another value next to an audited one is not written as its context: it
+// may be a credential the audit file hides.
+func TestAuditContextStopsAtOtherMatches(t *testing.T) {
+	m, _ := newMasker(t)
+	rec := &events{}
+	m.Audit = rec
+	key := testsecret.AWSAccessKey()
+	m.String("to alice@acme.io "+key+" ok", Stats{}, nil)
+	e, ok := rec.find("alice@acme.io")
+	if !ok {
+		t.Fatalf("not reported: %+v", rec.got)
+	}
+	if e.Before != "to " || e.After != " " {
+		t.Errorf("context %q / %q", e.Before, e.After)
+	}
+	k, ok := rec.find(key)
+	if !ok || k.Before != " " || k.After != " ok" {
+		t.Errorf("key event %+v", k)
 	}
 }

@@ -59,6 +59,8 @@ type Log struct {
 	// written. Its Value is then replaced by a note, and Before and After
 	// are dropped.
 	Hide func(e Event) bool
+	// OnError, if set, is called once, with the first write error.
+	OnError func(error)
 
 	mu   sync.Mutex
 	f    *os.File
@@ -105,12 +107,13 @@ func (l *Log) Record(e Event) {
 		e.Time = time.Now()
 	}
 	e.Time = e.Time.UTC().Truncate(time.Millisecond)
+	// Events are told apart by the value itself, also when it is hidden.
+	k := key{e.Profile, e.Action, e.Rule, e.Value, e.Replacement}
 	if l.Hide != nil && l.Hide(e) {
 		e.Value = fmt.Sprintf("(hidden: credential, %d bytes; serve with -audit-secrets to write it)", len(e.Value))
 		e.Hidden = true
 		e.Before, e.After = "", ""
 	}
-	k := key{e.Profile, e.Action, e.Rule, e.Value, e.Replacement}
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	if l.seen[k] || l.f == nil {
@@ -122,6 +125,9 @@ func (l *Log) Record(e Event) {
 	l.seen[k] = true
 	if err := l.enc.Encode(e); err != nil && l.err == nil {
 		l.err = err
+		if l.OnError != nil {
+			l.OnError(err)
+		}
 	}
 }
 

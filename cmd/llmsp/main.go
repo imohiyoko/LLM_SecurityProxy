@@ -189,7 +189,14 @@ func serve(args []string) error {
 		if err != nil {
 			return err
 		}
-		defer auditLog.Close()
+		defer func() {
+			if err := auditLog.Close(); err != nil {
+				log.Error("audit file", "err", err)
+			}
+		}()
+		auditLog.OnError = func(err error) {
+			log.Error("audit file write failed; later matches may be missing from it", "audit", auditPath, "err", err)
+		}
 		if !auditSecrets {
 			auditLog.Hide = auditHide
 		}

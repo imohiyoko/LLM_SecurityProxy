@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -41,6 +42,10 @@ type Stats map[string]int
 // AllowedStat is the Stats key of allowlisted matches. Kinds are upper case,
 // so it is never one.
 const AllowedStat = "allowlisted"
+
+// DryRunStat is the Stats key counting strings passed through unmasked
+// because of a dry run (see Masker.DryRunUntil).
+const DryRunStat = "dry_run"
 
 // IDs is the set of placeholder IDs issued while masking one request. Only
 // these may be restored in the response to that request: a placeholder is
@@ -210,6 +215,9 @@ func (m *Masker) run(ck cacheKey, extra []detect.Match, stats Stats, ids IDs) (s
 	if err != nil {
 		return "", err
 	}
+	if dry {
+		local[DryRunStat]++
+	}
 	for k, n := range local {
 		stats[k] += n
 	}
@@ -334,6 +342,11 @@ func (m *Masker) mask(s string, extra []detect.Match, stats Stats, issued *[]str
 		}
 		spans = append(spans, sp)
 	})
+	// Every match, to keep other values out of an audited value's context.
+	var matched []span
+	if m.Audit != nil {
+		matched = slices.Clone(spans)
+	}
 	// Allowed values are dropped before overlaps are resolved, so that an
 	// allowed span never hides a secret inside it.
 	var fields []span
@@ -348,7 +361,7 @@ func (m *Masker) mask(s string, extra []detect.Match, stats Stats, issued *[]str
 				}
 				allowedAt[[2]int{sp.start, sp.end}] = true
 				stats[AllowedStat]++
-				m.audit(s, sp, "allowlisted", "", dry)
+				m.audit(s, sp, matched, "allowlisted", "", dry)
 			}
 		// A field value to redact is not split around other spans like a
 		// field value to restore: redacting it whole hides whatever it
@@ -440,7 +453,7 @@ func (m *Masker) mask(s string, extra []detect.Match, stats Stats, issued *[]str
 		if sp.redact {
 			tok := m.redacted(sp, v, s)
 			stats[placeholder.NormalizeKind(sp.kind)]++
-			m.audit(s, sp, "redacted", tok, dry)
+			m.audit(s, sp, matched, "redacted", tok, dry)
 			if dry {
 				continue
 			}
@@ -465,7 +478,7 @@ func (m *Masker) mask(s string, extra []detect.Match, stats Stats, issued *[]str
 		}
 		ph := placeholder.Format(kind, id)
 		stats[kind]++
-		m.audit(s, sp, "masked", ph, dry)
+		m.audit(s, sp, matched, "masked", ph, dry)
 		if dry {
 			continue
 		}
@@ -481,12 +494,27 @@ func (m *Masker) mask(s string, extra []detect.Match, stats Stats, issued *[]str
 	return b.String(), nil
 }
 
-// audit reports the span sp of s to m.Audit, if set.
-func (m *Masker) audit(s string, sp span, action, replacement string, dry bool) {
+// audit reports the span sp of s to m.Audit, if set. The context around it
+// stops short of any other match, so that a value hidden from the audit
+// file (a credential) is not written as another value's context.
+func (m *Masker) audit(s string, sp span, matched []span, action, replacement string, dry bool) {
 	if m.Audit == nil {
 		return
 	}
 	v := s[sp.start:sp.end]
+	from := sp.start - len(lastRunes(s[:sp.start], auditContext))
+	to := sp.end + len(firstRunes(s[sp.end:], auditContext))
+	for _, o := range matched {
+		if o.start < sp.end && sp.start < o.end {
+			continue // overlaps the value itself
+		}
+		if o.end <= sp.start && o.end > from {
+			from = o.end
+		}
+		if o.start >= sp.end && o.start < to {
+			to = o.start
+		}
+	}
 	e := audit.Event{
 		Profile:     m.Profile,
 		Action:      action,
@@ -495,8 +523,8 @@ func (m *Masker) audit(s string, sp span, action, replacement string, dry bool) 
 		Kind:        placeholder.NormalizeKind(sp.kind),
 		Value:       v,
 		Replacement: replacement,
-		Before:      lastRunes(s[:sp.start], auditContext),
-		After:       firstRunes(s[sp.end:], auditContext),
+		Before:      s[from:sp.start],
+		After:       s[sp.end:to],
 	}
 	if sp.known {
 		// Matched because it was masked before: report the kind and rule it

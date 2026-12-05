@@ -78,6 +78,8 @@ func TestLogHide(t *testing.T) {
 	}
 	l.Hide = func(e Event) bool { return strings.HasPrefix(e.Rule, "builtin/credentials:") }
 	l.Record(Event{Action: "masked", Rule: "builtin/credentials:aws", Value: "AKIAsecret", Before: "key=", After: " end"})
+	// A different hidden value of the same length is still its own line.
+	l.Record(Event{Action: "masked", Rule: "builtin/credentials:aws", Value: "AKIAsecreu"})
 	l.Record(Event{Action: "masked", Rule: "builtin/pii:email", Value: "a@b.jp"})
 	l.Close()
 	b, _ := os.ReadFile(path)
@@ -85,7 +87,7 @@ func TestLogHide(t *testing.T) {
 		t.Fatalf("hidden value written: %s", b)
 	}
 	got := readEvents(t, path)
-	if len(got) != 2 || !got[0].Hidden || got[1].Hidden || got[1].Value != "a@b.jp" {
+	if len(got) != 3 || !got[0].Hidden || !got[1].Hidden || got[2].Hidden || got[2].Value != "a@b.jp" {
 		t.Fatalf("events %+v", got)
 	}
 }
@@ -108,5 +110,21 @@ func TestOpenRefusesSharedFile(t *testing.T) {
 	if l, err := Open(t.TempDir()); err == nil {
 		l.Close()
 		t.Fatal("opened a directory")
+	}
+}
+
+func TestLogReportsWriteError(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "audit.jsonl")
+	l, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var reported []error
+	l.OnError = func(err error) { reported = append(reported, err) }
+	l.f.Close() // writes now fail
+	l.Record(Event{Value: "a"})
+	l.Record(Event{Value: "b"})
+	if len(reported) != 1 || l.Err() == nil {
+		t.Fatalf("reported %v, Err %v", reported, l.Err())
 	}
 }

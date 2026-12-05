@@ -155,22 +155,31 @@ llmsp serve -audit ~/llmsp-audit.jsonl                  # mask as usual, and rec
 llmsp serve -audit ~/llmsp-audit.jsonl -dry-run 30m     # mask NOTHING for 30 minutes, only record
 ```
 
-Each line is one value, written once per run however often it is resent:
+Each line is one match. A value resent with the conversation history is
+written once per run for each profile, action, rule and replacement it is
+found with, so the same value can take several lines; after 100,000 distinct
+lines in one run, the memory of what was written starts over and lines may
+repeat. Count lines as matches, not as distinct values:
 
 ```json
 {"time":"2026-12-05T12:34:21.938Z","profile":"default","action":"masked","rule":"builtin/pii:email","kind":"EMAIL","value":"bob@corp.dev","replacement":"__LLMSP_EMAIL_69bb8850122e__","before":"mail ","after":" about the release"}
 ```
 
 - `action` is `masked` (placeholder, restored in the reply), `redacted`
-  (token, never restored) or `allowlisted` (left as it is). `rule` is the rule
+  (token, never restored) or `allowlisted` (left as it is). With
+  `"dry_run": true` it is what *would* have been done: the value was sent
+  as it is. `rule` is the rule
   that matched; with `"known": true` the value was matched because it was
   masked before, and `rule` is the one that masked it first.
 - `before` and `after` are up to 24 characters around the value, to tell a
-  right match from a wrong one.
+  right match from a wrong one. They stop short of any other match, so a
+  hidden credential next to a value is not written as its context.
 - Values of `builtin/credentials` and `builtin/generic` are written as
   `(hidden: ...)` unless `-audit-secrets` is given.
 - The file holds the values **in plaintext**. It is created with mode 0600 and
-  an existing file others can read is refused. Delete it when you are done.
+  an existing file others can read is refused. On Windows file modes are not
+  checked: put the file in a folder only you can read (check its ACL). Delete
+  it when you are done. A failed write is logged once; masking goes on.
 - `-dry-run D` sends requests upstream **unmasked** for D from startup (the
   `proxied` log line carries `dry_run=true`, and `masked=` counts what would
   have been masked); masking resumes by itself after D, or when restarted
