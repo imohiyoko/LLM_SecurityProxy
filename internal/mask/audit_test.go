@@ -164,3 +164,24 @@ func TestAuditContextStopsAtOtherMatches(t *testing.T) {
 		t.Errorf("key event %+v", k)
 	}
 }
+
+// A match overlapping an audited value and running past it (a password that
+// holds an allowlisted address) is not written as its context either.
+func TestAuditContextStopsAtOverlappingMatch(t *testing.T) {
+	m, _ := newMasker(t, `^bob@corp\.dev$`)
+	rec := &events{}
+	m.Audit = rec
+	secret := "Xq7#bob@corp.dev#Zz9"
+	m.String(`password: "`+secret+`"`, Stats{}, nil)
+	for _, e := range rec.got {
+		if e.Value == secret {
+			continue
+		}
+		if strings.Contains(e.Before+e.After, "Xq7") || strings.Contains(e.Before+e.After, "Zz9") {
+			t.Errorf("overlapping secret in context of %+v", e)
+		}
+	}
+	if _, ok := rec.find("bob@corp.dev"); !ok {
+		t.Fatalf("address not reported: %+v", rec.got)
+	}
+}

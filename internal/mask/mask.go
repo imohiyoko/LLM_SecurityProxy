@@ -506,7 +506,15 @@ func (m *Masker) audit(s string, sp span, matched []span, action, replacement st
 	to := sp.end + len(firstRunes(s[sp.end:], auditContext))
 	for _, o := range matched {
 		if o.start < sp.end && sp.start < o.end {
-			continue // overlaps the value itself
+			// Overlaps the value: what it covers past the value is not
+			// context either.
+			if o.start < sp.start {
+				from = sp.start
+			}
+			if o.end > sp.end {
+				to = sp.end
+			}
+			continue
 		}
 		if o.end <= sp.start && o.end > from {
 			from = o.end
