@@ -223,6 +223,11 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if n := stats[mask.AllowedStat]; n > 0 {
 		attrs = append(attrs, "allowlisted", n)
 	}
+	if stats[mask.DryRunStat] > 0 {
+		// Passed unmasked: "masked" counts what would have been. A request
+		// at the end of a dry run may be partly masked.
+		attrs = append(attrs, "dry_run", true)
+	}
 	if s.LogIDs {
 		attrs = append(attrs, "masked_ids", strings.Join(slices.Sorted(maps.Keys(ids)), ","))
 	}
@@ -519,7 +524,7 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 func statsAttr(st mask.Stats) string {
 	var parts []string
 	for _, k := range slices.Sorted(maps.Keys(st)) {
-		if k == mask.AllowedStat {
+		if k == mask.AllowedStat || k == mask.DryRunStat {
 			continue
 		}
 		parts = append(parts, fmt.Sprintf("%s=%d", k, st[k]))

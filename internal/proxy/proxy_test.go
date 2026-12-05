@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/imohiyoko/LLM_SecurityProxy/internal/mask"
 	"github.com/imohiyoko/LLM_SecurityProxy/internal/placeholder"
@@ -22,6 +23,7 @@ import (
 type fixture struct {
 	logs     *bytes.Buffer
 	proxy    *httptest.Server
+	masker   *mask.Masker
 	store    *store.Store
 	received chan []byte
 	requests chan *http.Request
@@ -61,6 +63,7 @@ func newFixture(t *testing.T, respond func(w http.ResponseWriter, body []byte)) 
 		InjectNotice: true,
 		Log:          slog.New(slog.NewTextHandler(f.logs, nil)),
 	}
+	f.masker = srv.Masker
 	f.proxy = httptest.NewServer(srv)
 	t.Cleanup(f.proxy.Close)
 	return f
@@ -859,5 +862,30 @@ func TestSuccessBodyNotLogged(t *testing.T) {
 	f.proxy.Close()
 	if logs := f.logs.String(); strings.Contains(logs, "body=") {
 		t.Fatalf("success body logged:\n%s", logs)
+	}
+}
+
+// In a dry run the request reaches the upstream unmasked, and the log line
+// says so.
+func TestDryRunPassesThrough(t *testing.T) {
+	f := newFixture(t, func(w http.ResponseWriter, body []byte) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"content":[{"type":"text","text":"ok"}]}`))
+	})
+	f.masker.DryRunUntil = time.Now().Add(time.Hour)
+	resp, err := http.Post(f.proxy.URL+"/v1/messages", "application/json",
+		strings.NewReader(`{"model":"m","messages":[{"role":"user","content":"write to bob@corp.dev"}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := <-f.received
+	io.ReadAll(resp.Body)
+	resp.Body.Close()
+	f.proxy.Close() // waits for the log line
+	if !strings.Contains(string(got), "bob@corp.dev") || strings.Contains(string(got), placeholder.Prefix+"EMAIL") {
+		t.Fatalf("upstream got %s", got)
+	}
+	if !strings.Contains(f.logs.String(), "dry_run=true") || !strings.Contains(f.logs.String(), "EMAIL") {
+		t.Errorf("log: %s", f.logs)
 	}
 }
