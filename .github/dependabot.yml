@@ -1,16 +1,25 @@
+# 依存を最新に保つ PR を毎週出す。公開から 7 日たつまで提案しない（乗っ取られた版や壊れた版を取り込まないため）。
+# メジャー版は壊れやすいので 1 つずつ、それ以外は 1 つの PR にまとめる。
 version: 2
 updates:
-  # Wait a week before proposing a newly published version: a compromised or
-  # broken release is usually caught and yanked within days.
-  - package-ecosystem: gomod
-    directory: /
-    schedule:
-      interval: weekly
-    cooldown:
-      default-days: 7
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
     cooldown:
       default-days: 7
+    groups:
+      actions:
+        patterns: ["*"]
+
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+      exclude: ["github.com/imohiyoko/*"] # 自分のものは待たない
+    groups:
+      go:
+        patterns: ["*"]
+        update-types: [minor, patch]
